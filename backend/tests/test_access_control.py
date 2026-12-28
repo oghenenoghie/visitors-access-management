@@ -316,3 +316,50 @@ def test_access_event_cannot_be_mutated(access_context):
     event.reason = "tampered"
     with pytest.raises(ImmutableAccessEventError):
         event.save()
+
+
+def test_successful_verification_is_audited_without_consuming_the_pass(access_context):
+    from apps.access_control.models import AccessCredential, CredentialStatus
+    from apps.audit_logs.models import AuditLog
+
+    issued = create_pass(access_context)
+    events_before = AccessEvent.objects.count()
+
+    scan = gate_client(access_context["officer"]).post(
+        API + "gate/verify/",
+        {"gate_device": str(access_context["gate"].pk), "credential": issued["qr_token"]},
+        format="json",
+    )
+
+    assert scan.data["result"] == "VALID"
+    entry = AuditLog.objects.get(action="access.verification_succeeded")
+    assert entry.actor == access_context["officer"]
+    assert entry.estate == access_context["estate"]
+    assert entry.resource_id == issued["invitation"]["id"]
+    # Verification is not a movement and does not consume anything.
+    assert AccessEvent.objects.count() == events_before
+    credential = AccessCredential.objects.get(invitation_id=issued["invitation"]["id"])
+    assert credential.uses_count == 0
+    assert credential.status == CredentialStatus.ACTIVE
+
+
+def test_every_verification_outcome_leaves_an_audit_entry(access_context):
+    from apps.audit_logs.models import AuditLog
+
+    issued = create_pass(access_context)
+    client = gate_client(access_context["officer"])
+    gate = str(access_context["gate"].pk)
+
+    client.post(
+        API + "gate/verify/", {"gate_device": gate, "credential": issued["qr_token"]}, format="json"
+    )
+    client.post(
+        API + "gate/verify/", {"gate_device": gate, "credential": "not-a-real-token"}, format="json"
+    )
+
+    actions = list(
+        AuditLog.objects.filter(action__startswith="access.verification").values_list(
+            "action", flat=True
+        )
+    )
+    assert sorted(actions) == ["access.verification_rejected", "access.verification_succeeded"]
