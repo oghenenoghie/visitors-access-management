@@ -13,7 +13,7 @@ Baseline from the master skill's ten-week schedule, broken into milestones. Each
 | M6 Security app | 6 | Login, shift, scanner, manual code, approve/reject, check-in/out, logs, incidents | Verify under 2 s on test conditions |
 | M7 Admin dashboard | 7 | Overview, residents, units, visitors, gate monitoring, reports, audit logs, settings | **Done and merged** — PR #10 plus ESLint fixes #11/#12; dashboard and backend CI passed for #12 |
 | M8 Integration and notifications | 8 | FCM, end-to-end flows across all apps, reports export | **In progress** — server notification inbox, encrypted FCM device registration, Celery delivery and visitor-event notifications in PR #13; mobile SDK integration and end-to-end verification remain |
-| M9 QA and security review | 9 | Functional, security, device, performance, UAT, defect fixes | Critical/high defects closed, security review documented |
+| M9 QA and security review | 9 | Functional, security, device, performance, UAT, defect fixes | Critical/high defects closed, security review documented | **In progress** — backend security review done 29 Dec 2026 (`documentation/security/backend-review-2026-12.md`); fixes in PRs #39-#45 awaiting review; Django admin site decision (D1) open; device checklist run and dashboard/Flutter reviews still to do |
 | M10 Deployment | 10 | Production, backups, monitoring, signing, Play submission, training, handover | Rollback and recovery procedure tested |
 
 ## Alignment with the proposal
@@ -26,6 +26,8 @@ After M2 and approved API contracts, mobile and dashboard work can begin against
 
 ## Next action
 
-Complete M8 integration: add Firebase initialization and token lifecycle to both Flutter apps, implement foreground/background notification handling and safe deep links, verify delivery against a Firebase test project, then finish report exports and cross-application end-to-end scenarios.
+1. Review and merge security PRs #39-#45 (one issue each, none merged yet) and decide D1-D4 in `documentation/security/backend-review-2026-12.md`. D1 (the Django admin site accepts a platform admin's password with no 2FA or lockout) must be settled before any deployment.
+2. Finish M8 integration: Firebase initialization and token lifecycle in both Flutter apps, foreground/background notification handling and safe deep links, delivery verified against a Firebase test project, report exports and cross-application end-to-end scenarios.
+3. Run `documentation/testing/android-device-acceptance.md` on a phone or emulator.
 
-M3 is complete in code and CI. The estate-code registration path creates only a pending, inactive account; it is not proof of residence. Keep administrator approval mandatory. Q8 remains open: production deployment must configure a private Django storage backend and securely back up `FIELD_ENCRYPTION_KEY` before collecting real identity documents.
+The estate-code registration path creates only a pending, inactive account; it is not proof of residence. Keep administrator approval mandatory. Q8 remains open: production deployment must configure a private Django storage backend and securely back up `FIELD_ENCRYPTION_KEY` before collecting real identity documents. Production now also refuses to start without `CREDENTIAL_PEPPER`, a valid secret key, a Fernet key and `REDIS_URL` (PR #44).
