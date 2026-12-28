@@ -121,6 +121,30 @@ def test_resident_can_only_list_own_assignments(api_client, auth, make_estate, m
     assert len(response.json()["results"]) == 1
 
 
+def test_admin_role_in_one_estate_cannot_end_assignment_in_another(
+    api_client, auth, make_estate, make_member, make_membership
+):
+    """Admin of estate A who is only a manager of estate B cannot end B's assignments."""
+    estate_a, estate_b = make_estate(), make_estate()
+    admin_b = make_member(estate_b, EstateRole.ESTATE_ADMIN)
+    profile = approved_profile(api_client, estate_b, admin_b)
+    unit = make_unit(estate_b)
+    auth(admin_b)
+    assignment_id = api_client.post(
+        ASSIGNMENTS, assignment_payload(profile, unit), format="json"
+    ).json()["id"]
+    actor = make_member(estate_a, EstateRole.ESTATE_ADMIN)
+    make_membership(actor, estate_b, EstateRole.ESTATE_MANAGER)
+    auth(actor)
+
+    response = api_client.post(
+        f"{ASSIGNMENTS}{assignment_id}/end/", {"ends_on": "2026-02-01"}, format="json"
+    )
+
+    assert response.status_code == 403
+    assert api_client.get(f"{ASSIGNMENTS}{assignment_id}/").json()["status"] == "active"
+
+
 def test_admin_can_end_assignment_and_reassign_unit(api_client, auth, make_estate, make_member):
     estate = make_estate()
     admin = make_member(estate, EstateRole.ESTATE_ADMIN)

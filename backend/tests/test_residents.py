@@ -196,3 +196,28 @@ def test_estate_manager_can_read_residents_but_cannot_approve(
 
     denied = api_client.post(f"{RESIDENTS}{profile.pk}/approve/", {}, format="json")
     assert denied.status_code == 403
+
+
+@pytest.mark.parametrize("action", ["approve", "reject", "suspend"])
+def test_admin_role_in_one_estate_gives_no_review_rights_in_another(
+    action, api_client, auth, make_estate, make_member, make_membership
+):
+    """Admin of estate A who is only a manager of estate B cannot review B's residents."""
+    estate_a, estate_b = make_estate(), make_estate()
+    actor = make_member(estate_a, EstateRole.ESTATE_ADMIN)
+    make_membership(actor, estate_b, EstateRole.ESTATE_MANAGER)
+    api_client.post(REGISTER, registration_payload(estate_b), format="json")
+    profile = ResidentProfile.objects.get(user__email="new.resident@example.com")
+    auth(actor)
+
+    # Managers may still read the resident...
+    assert api_client.get(f"{RESIDENTS}{profile.pk}/").status_code == 200
+    # ...but not change them, whatever role they hold elsewhere.
+    response = api_client.post(
+        f"{RESIDENTS}{profile.pk}/{action}/", {"note": "not mine to decide"}, format="json"
+    )
+
+    assert response.status_code == 403
+    profile.refresh_from_db()
+    assert profile.status == ResidentStatus.PENDING
+    assert not AuditLog.objects.filter(action__startswith="resident.", actor=actor).exists()
