@@ -32,6 +32,13 @@ class CanOverrideAccess(BasePermission):
 
 
 class GateAttemptThrottle(UserRateThrottle):
-    """Limit credential guessing per authenticated gate officer."""
+    """Limit credential guessing per authenticated gate officer.
 
-    rate = "30/min"
+    It needs its own scope. Inheriting the default ``user`` scope made DRF keep one request
+    history per account for both this throttle and the general per-user one, so ordinary
+    traffic from the security app (inbox polling, activity feed) used up the 30-a-minute
+    scanning budget and the gate answered 429 to real visitors. The rate is
+    ``DEFAULT_THROTTLE_RATES["gate_attempt"]``.
+    """
+
+    scope = "gate_attempt"
