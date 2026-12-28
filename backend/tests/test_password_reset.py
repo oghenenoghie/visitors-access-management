@@ -172,3 +172,43 @@ def test_redeem_endpoint_is_rate_limited(api_client, setup, monkeypatch):
     monkeypatch.setitem(ScopedRateThrottle.THROTTLE_RATES, "password_reset", "2/min")
     codes = [redeem(api_client, "res@example.com", "AAAA-BBBB-CCCC").status_code for _ in range(3)]
     assert codes == [400, 400, 429]
+
+
+@pytest.mark.parametrize("endpoint", ["password-reset", "two-factor-reset"])
+def test_admin_cannot_reset_a_user_who_also_belongs_to_another_estate(
+    endpoint, auth, make_estate, make_member, make_membership
+):
+    """An admin of A must not take over B's admin just because that admin also lives in A."""
+    estate_a, estate_b = make_estate(), make_estate()
+    actor = make_member(estate_a, EstateRole.ESTATE_ADMIN)
+    victim = make_member(estate_b, EstateRole.ESTATE_ADMIN)
+    make_membership(victim, estate_a, EstateRole.RESIDENT)
+
+    response = auth(actor).post(f"/api/v1/admin/users/{victim.pk}/{endpoint}/")
+
+    assert response.status_code == 404
+    assert not PasswordResetCode.objects.filter(user=victim).exists()
+    assert not AuditLog.objects.filter(resource_id=str(victim.pk)).exists()
+
+
+def test_membership_status_elsewhere_does_not_open_the_door(
+    auth, make_estate, make_member, make_membership
+):
+    estate_a, estate_b = make_estate(), make_estate()
+    actor = make_member(estate_a, EstateRole.ESTATE_ADMIN)
+    victim = make_member(estate_a, EstateRole.RESIDENT)
+    make_membership(victim, estate_b, EstateRole.ESTATE_ADMIN, status="suspended")
+
+    assert auth(actor).post(issue_url(victim)).status_code == 404
+
+
+def test_admin_can_still_reset_users_wholly_inside_their_estates(
+    auth, make_estate, make_member, make_membership
+):
+    estate_a, estate_c = make_estate(), make_estate()
+    actor = make_member(estate_a, EstateRole.ESTATE_ADMIN)
+    make_membership(actor, estate_c, EstateRole.ESTATE_ADMIN)
+    both = make_member(estate_a, EstateRole.RESIDENT)
+    make_membership(both, estate_c, EstateRole.RESIDENT)
+
+    assert auth(actor).post(issue_url(both)).status_code == 201
