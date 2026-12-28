@@ -5,13 +5,23 @@ from apps.estates.models import EstateRole
 
 
 class CanManageResidents(BasePermission):
-    """Resident approvals and changes are estate-admin operations."""
+    """Resident approvals and changes are estate-admin operations.
+
+    ``has_permission`` only says the caller administers *some* estate. The queryset also
+    exposes residents of estates where the caller is merely a manager, so the role must be
+    checked again against the resident's own estate.
+    """
 
     def has_permission(self, request, view):
         return bool(
             request.user
             and request.user.is_authenticated
             and has_estate_role(request.user, [EstateRole.ESTATE_ADMIN])
+        )
+
+    def has_object_permission(self, request, view, resident):
+        return has_estate_role(
+            request.user, [EstateRole.ESTATE_ADMIN], estate_id=resident.estate_id
         )
 
 
