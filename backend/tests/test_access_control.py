@@ -214,6 +214,62 @@ def test_supervisor_override_requires_reason_and_records_event(access_context):
     assert response.data["reason"] == "Resident confirmed visitor by phone"
 
 
+def _override(context, issued, reason="Resident confirmed visitor by phone"):
+    return gate_client(context["supervisor"]).post(
+        API + "gate/override/",
+        {
+            "gate_device": str(context["gate"].pk),
+            "invitation": issued["invitation"]["id"],
+            "reason": reason,
+        },
+        format="json",
+    )
+
+
+def test_override_never_un_revokes_a_cancelled_passes_credential(access_context):
+    from apps.access_control.models import AccessCredential, CredentialStatus
+
+    issued = create_pass(access_context, access_type="multi_use", max_uses=3)
+    cancel = gate_client(access_context["resident"]).post(
+        f"{API}invitations/{issued['invitation']['id']}/cancel/"
+    )
+    assert cancel.status_code == 200
+
+    assert _override(access_context, issued).status_code == 201
+
+    credential = AccessCredential.objects.get(invitation_id=issued["invitation"]["id"])
+    assert credential.status == CredentialStatus.REVOKED
+    scan = gate_client(access_context["officer"]).post(
+        API + "gate/verify/",
+        {"gate_device": str(access_context["gate"].pk), "credential": issued["qr_token"]},
+        format="json",
+    )
+    assert scan.data["result"] == "REVOKED"
+
+
+def test_override_counts_one_use_and_keeps_a_multi_use_credential_active(access_context):
+    from apps.access_control.models import AccessCredential, CredentialStatus
+
+    issued = create_pass(access_context, access_type="multi_use", max_uses=3)
+
+    assert _override(access_context, issued).status_code == 201
+
+    credential = AccessCredential.objects.get(invitation_id=issued["invitation"]["id"])
+    assert credential.uses_count == 1
+    assert credential.status == CredentialStatus.ACTIVE
+
+
+def test_override_consumes_a_single_use_credential(access_context):
+    from apps.access_control.models import AccessCredential, CredentialStatus
+
+    issued = create_pass(access_context)
+
+    assert _override(access_context, issued).status_code == 201
+
+    credential = AccessCredential.objects.get(invitation_id=issued["invitation"]["id"])
+    assert credential.status == CredentialStatus.CONSUMED
+
+
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_single_use_consumption_only_admits_once(access_context):
     issued = create_pass(access_context)
