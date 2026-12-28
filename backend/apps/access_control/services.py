@@ -265,6 +265,18 @@ def verify_credential(*, value, gate, actor, request):
             new_values={"result": result, "gate_id": str(gate.pk)},
             request=request,
         )
+    else:
+        # Every attempt is recorded, accepted ones too. This is an audit entry only: a
+        # successful scan is not a movement, so it must not create an AccessEvent and it
+        # does not consume the credential (that happens when admission is committed).
+        record(
+            action="access.verification_succeeded",
+            actor=actor,
+            estate=gate.estate,
+            resource=invitation,
+            new_values={"result": result, "gate_id": str(gate.pk)},
+            request=request,
+        )
     return {
         "result": result,
         "visitor_name": invitation.visitor.full_name if result == "VALID" else None,
