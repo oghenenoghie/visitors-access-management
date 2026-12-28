@@ -19,7 +19,10 @@ class CanManageResidents(BasePermission):
             and has_estate_role(request.user, [EstateRole.ESTATE_ADMIN])
         )
 
-    def has_object_permission(self, request, view, resident):
+    def has_object_permission(self, request, view, obj):
+        # The same class guards residents and their unit assignments; an assignment
+        # belongs to the estate of its resident.
+        resident = getattr(obj, "resident", obj)
         return has_estate_role(
             request.user, [EstateRole.ESTATE_ADMIN], estate_id=resident.estate_id
         )
