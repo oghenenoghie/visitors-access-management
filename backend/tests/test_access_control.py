@@ -316,3 +316,42 @@ def test_access_event_cannot_be_mutated(access_context):
     event.reason = "tampered"
     with pytest.raises(ImmutableAccessEventError):
         event.save()
+
+
+def _scan(client, context, issued):
+    return client.post(
+        API + "gate/verify/",
+        {"gate_device": str(context["gate"].pk), "credential": issued["qr_token"]},
+        format="json",
+    )
+
+
+def test_ordinary_api_traffic_does_not_use_up_the_scanning_budget(access_context):
+    """The security app polls other endpoints; that must not make real visitors 429."""
+    issued = create_pass(access_context)
+    client = gate_client(access_context["officer"])
+
+    assert {client.get(API + "auth/me/").status_code for _ in range(40)} == {200}
+
+    assert _scan(client, access_context, issued).status_code == 200
+
+
+def test_credential_guessing_is_still_throttled_per_officer(access_context, settings):
+    issued = create_pass(access_context)
+    client = gate_client(access_context["officer"])
+    limit = int(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["gate_attempt"].split("/")[0])
+
+    statuses = [_scan(client, access_context, issued).status_code for _ in range(limit + 5)]
+
+    assert statuses[:limit] == [200] * limit
+    assert set(statuses[limit:]) == {429}
+
+
+def test_scanning_does_not_use_up_the_general_budget(access_context):
+    issued = create_pass(access_context)
+    client = gate_client(access_context["officer"])
+
+    for _ in range(35):
+        _scan(client, access_context, issued)
+
+    assert client.get(API + "auth/me/").status_code == 200
