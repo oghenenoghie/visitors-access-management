@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -15,8 +16,11 @@ if _env_file.exists():
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 # Key for application-level encryption of stored secrets (Fernet). Required; rotate with care.
 FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY")
-# Key material for HMAC of stored credentials and codes. Defaults to SECRET_KEY.
-CREDENTIAL_PEPPER = env("CREDENTIAL_PEPPER", default=SECRET_KEY)
+# Key material for HMAC of stored credentials and codes. Required in production; outside
+# production it falls back to SECRET_KEY. An empty value counts as unset: a blank
+# ``CREDENTIAL_PEPPER=`` (as in .env.example) used to become an empty, publicly known key.
+_CREDENTIAL_PEPPER_SUPPLIED = env("CREDENTIAL_PEPPER", default="")
+CREDENTIAL_PEPPER = _CREDENTIAL_PEPPER_SUPPLIED or SECRET_KEY
 DEBUG = env.bool("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=[])
 BEHIND_PROXY = env.bool("DJANGO_BEHIND_PROXY", default=False)
@@ -88,6 +92,21 @@ if REDIS_URL:
     }
 else:
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
+# Refuse to start a production process with unsafe security settings. On by default
+# whenever DEBUG is off; the test settings switch it off explicitly.
+ENFORCE_PRODUCTION_SECURITY = env.bool("ENFORCE_PRODUCTION_SECURITY", default=not DEBUG)
+if ENFORCE_PRODUCTION_SECURITY:
+    from .security import production_problems
+
+    _problems = production_problems(
+        secret_key=SECRET_KEY,
+        credential_pepper=_CREDENTIAL_PEPPER_SUPPLIED,
+        encryption_key=FIELD_ENCRYPTION_KEY,
+        redis_url=REDIS_URL,
+    )
+    if _problems:
+        raise ImproperlyConfigured("Unsafe production configuration:\n- " + "\n- ".join(_problems))
 
 AUTH_USER_MODEL = "users.User"
 
