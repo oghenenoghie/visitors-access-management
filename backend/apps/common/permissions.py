@@ -56,14 +56,25 @@ class HasEstateRole(BasePermission):
 def administrable_users(actor):
     """Users ``actor`` may administer (password reset, 2FA reset).
 
-    Platform admins: everyone except themselves. Estate admins: members of estates they
-    administer, never platform admins, never themselves.
+    Platform admins: everyone except themselves. Estate admins: users whose memberships
+    all sit inside estates the admin administers; never platform admins, never themselves.
+
+    A user who also belongs to an estate the actor does not administer is out of reach
+    whatever the status of that membership: resetting their password or authenticator
+    would hand the actor that user's access in the other estate (an estate admin of B who
+    happens to live in A could otherwise be taken over by A's admin). Platform admins
+    handle those cases.
     """
     users = get_user_model().objects.exclude(pk=actor.pk)
     if actor.is_platform_admin:
         return users
+    administered = administered_estate_ids(actor)
+    belongs_elsewhere = EstateMembership.objects.exclude(estate_id__in=administered).values(
+        "user_id"
+    )
     return (
-        users.filter(memberships__estate_id__in=administered_estate_ids(actor))
+        users.filter(memberships__estate_id__in=administered)
+        .exclude(pk__in=belongs_elsewhere)
         .exclude(role="super_admin")
         .distinct()
     )
