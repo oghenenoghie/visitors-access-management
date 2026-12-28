@@ -95,8 +95,8 @@ def _read_challenge(token: str):
     return user
 
 
-def _locked(raw_key: str, request, *, actor_email: str):
-    if lockout.is_locked(raw_key):
+def _locked(raw_key: str, request, *, actor_email: str, limit: int | None = None):
+    if lockout.is_locked(raw_key, limit):
         record(action=actions.LOGIN_LOCKED, actor_email=actor_email, request=request)
         raise Throttled(wait=lockout.retry_after())
 
@@ -154,8 +154,23 @@ def _two_factor_key(user, request) -> str:
     return f"2fa:{user.pk}:{client_ip(request)}"
 
 
+def _two_factor_account_key(user) -> str:
+    return f"2fa-account:{user.pk}"
+
+
+def _check_two_factor_lock(user, request, key) -> None:
+    _locked(key, request, actor_email=user.email)
+    _locked(
+        _two_factor_account_key(user),
+        request,
+        actor_email=user.email,
+        limit=settings.TWO_FACTOR["ACCOUNT_MAX_FAILURES"],
+    )
+
+
 def _fail_two_factor(user, request, key, reason):
     lockout.register_failure(key)
+    lockout.register_failure(_two_factor_account_key(user))
     record(
         action=actions.TWO_FACTOR_FAILED,
         actor=user,
@@ -179,7 +194,7 @@ def confirm_enrolment(*, challenge_token: str, code: str, request) -> dict:
     if totp.is_enrolled(user):
         raise TwoFactorState("Two-factor authentication is already set up.")
     key = _two_factor_key(user, request)
-    _locked(key, request, actor_email=user.email)
+    _check_two_factor_lock(user, request, key)
     with transaction.atomic():
         recovery_codes = totp.confirm_enrolment(user, code)
         if recovery_codes is None:
@@ -205,7 +220,7 @@ def verify_two_factor(*, challenge_token: str, code: str, request) -> dict:
     if not totp.is_enrolled(user):
         raise TwoFactorState("Two-factor authentication has not been set up.")
     key = _two_factor_key(user, request)
-    _locked(key, request, actor_email=user.email)
+    _check_two_factor_lock(user, request, key)
     if totp.verify_totp(user, code, require_confirmed=True):
         method = "totp"
     elif totp.use_recovery_code(user, code):

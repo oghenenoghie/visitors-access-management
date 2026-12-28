@@ -185,3 +185,60 @@ def test_estate_admin_cannot_reset_two_factor_outside_their_estate(
         auth(other_admin).post(f"/api/v1/admin/users/{manager.pk}/two-factor-reset/").status_code
         == 404
     )
+
+
+def _guess_from(client, challenge, address, code="111111"):
+    return client.post(
+        VERIFY, {"challenge_token": challenge, "code": code}, REMOTE_ADDR=address
+    ).status_code
+
+
+def test_guessing_spread_over_many_addresses_hits_a_per_account_cap(
+    api_client, manager, clock, settings
+):
+    enrol(api_client, manager, clock)
+    challenge = login(api_client, manager.email, PASSWORD).json()["challenge_token"]
+    cap = settings.TWO_FACTOR["ACCOUNT_MAX_FAILURES"]
+
+    # One wrong guess per address never trips the per-address limit...
+    results = [_guess_from(api_client, challenge, f"203.0.113.{i}") for i in range(1, cap + 1)]
+    assert results == [401] * cap
+
+    # ...but the account is now locked for everyone, including the right code.
+    clock.t += 60
+    assert _guess_from(api_client, challenge, "198.51.100.77") == 429
+    right = code_at(manager, clock.t)
+    assert _guess_from(api_client, challenge, "198.51.100.78", right) == 429
+    assert AuditLog.objects.filter(action=actions.LOGIN_LOCKED, actor_email=manager.email).exists()
+
+
+def test_enrolment_guessing_is_capped_per_account_too(api_client, manager, settings):
+    challenge = login(api_client, manager.email, PASSWORD).json()["challenge_token"]
+    assert api_client.post(SETUP, {"challenge_token": challenge}).status_code == 200
+    cap = settings.TWO_FACTOR["ACCOUNT_MAX_FAILURES"]
+
+    for i in range(1, cap + 1):
+        response = api_client.post(
+            CONFIRM,
+            {"challenge_token": challenge, "code": "111111"},
+            REMOTE_ADDR=f"203.0.113.{i}",
+        )
+        assert response.status_code == 401
+    final = api_client.post(
+        CONFIRM, {"challenge_token": challenge, "code": "111111"}, REMOTE_ADDR="198.51.100.9"
+    )
+    assert final.status_code == 429
+
+
+def test_occasional_typos_do_not_lock_a_real_user_out(api_client, manager, clock):
+    enrol(api_client, manager, clock)
+    challenge = login(api_client, manager.email, PASSWORD).json()["challenge_token"]
+    for _ in range(3):
+        assert _guess_from(api_client, challenge, "203.0.113.5") == 401
+    clock.t += 60
+    good = api_client.post(
+        VERIFY,
+        {"challenge_token": challenge, "code": code_at(manager, clock.t)},
+        REMOTE_ADDR="203.0.113.5",
+    )
+    assert good.status_code == 200

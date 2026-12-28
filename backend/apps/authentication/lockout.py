@@ -10,8 +10,9 @@ def _key(raw: str) -> str:
     return "lockout:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
-def is_locked(raw: str) -> bool:
-    return cache.get(_key(raw), 0) >= settings.LOGIN_LOCKOUT["MAX_FAILURES"]
+def is_locked(raw: str, limit: int | None = None) -> bool:
+    limit = settings.LOGIN_LOCKOUT["MAX_FAILURES"] if limit is None else limit
+    return cache.get(_key(raw), 0) >= limit
 
 
 def register_failure(raw: str) -> None:
