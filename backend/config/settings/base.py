@@ -147,6 +147,11 @@ REST_FRAMEWORK = {
 TWO_FACTOR = {
     "ISSUER": "Estate Access",
     "CHALLENGE_MAX_AGE": 300,  # seconds a password-verified sign-in may wait for its 2FA step
+    # Wrong codes tolerated per account across all client addresses within the lockout
+    # window. The per-address limit (LOGIN_LOCKOUT) cannot stop guessing spread over many
+    # addresses; only someone holding the password can reach this step, so locking the
+    # account here cannot be used by a stranger to deny service.
+    "ACCOUNT_MAX_FAILURES": 10,
     # Estate roles that use the management dashboard and therefore need 2FA.
     # Platform administrators always need it.
     "ROLES": ["estate_admin", "estate_manager"],
